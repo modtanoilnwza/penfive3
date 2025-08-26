@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Teachable Machine Image Model (Mobile)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- ✅ ล็อกเวอร์ชันที่เข้ากันได้ -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; margin: 0; padding: 0; background: #f9f9f9; }
+    h1 { font-size: 1.5em; margin: 15px 0; }
+    #webcam-container { max-width: 100%; margin: 10px auto; }
+    video { max-width: 100%; height: auto; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,.2); }
+    #label-container { margin: 10px; font-size: 1.2em; }
+    button { display:block; width:90%; max-width:300px; margin:10px auto; padding:12px; font-size:1em; border:none; border-radius:8px; background:#4CAF50; color:#fff; cursor:pointer; transition:background .3s; }
+    button:hover { background:#45a049; }
+    button.stop { background:#f44336; }
+    button.stop:hover { background:#da190b; }
+    #status { color:#555; margin-top:6px; font-size:.95em; }
+  </style>
+</head>
+<body>
+  <h1>Teachable Machine Image Model (Mobile)</h1>
+  <div id="status">Ready</div>
+
+  <button type="button" onclick="init('environment')">Start (Back Camera)</button>
+  <button type="button" onclick="init('user')">Start (Front Camera)</button>
+  <button type="button" class="stop" onclick="stop()">Stop</button>
+
+  <div id="webcam-container"></div>
+  <div id="label-container"></div>
+
+  <script>
+    const URL = "https://teachablemachine.withgoogle.com/models/Kz3E13I2A/";
+
+    let model, webcam, labelContainer, maxPredictions;
+    let isRunning = false;
+    let lastPredictionTime = 0;
+    let rafId = null;
+
+    function setStatus(msg){ document.getElementById('status').innerText = msg; }
+
+    async function init(facingMode) {
+      try {
+        if (isRunning) stop();
+        isRunning = true;
+        setStatus('Loading model...');
+
+        const modelURL = URL + "model.json";
+        const metadataURL = URL + "metadata.json";
+
+        model = await tmImage.load(modelURL, metadataURL);
+        maxPredictions = model.getTotalClasses();
+
+        setStatus('Starting camera...');
+        webcam = new tmImage.Webcam(224, 224, false);
+        await webcam.setup({ facingMode });
+        await webcam.play();
+
+        if (!webcam.canvas) throw new Error("Webcam canvas is not initialized");
+
+        document.getElementById("webcam-container").innerHTML = "";
+        document.getElementById("webcam-container").appendChild(webcam.canvas);
+
+        labelContainer = document.getElementById("label-container");
+        labelContainer.innerHTML = "";
+        for (let i = 0; i < maxPredictions; i++) {
+          const div = document.createElement("div");
+          labelContainer.appendChild(div);
+        }
+
+        setStatus('Camera ready');
+        const loopWrapper = (ts) => { loop(ts); };
+        rafId = window.requestAnimationFrame(loopWrapper);
+      } catch (e) {
+        console.error(e);
+        setStatus("Error: " + (e && e.message ? e.message : e));
+        isRunning = false;
+      }
+    }
+
+    async function loop(timestamp) {
+      if (!isRunning || !webcam) return;
+
+      webcam.update();
+
+      // throttle ~200ms
+      if (!lastPredictionTime || timestamp - lastPredictionTime > 200) {
+        try { await predict(); } catch (e) { console.error('predict error:', e); setStatus('Error: ' + e.message); }
+        lastPredictionTime = timestamp;
+      }
+
+      rafId = window.requestAnimationFrame(loop);
+    }
+
+    async function predict() {
+      if (!model || !webcam || !webcam.canvas) return;
+      const prediction = await model.predict(webcam.canvas);
+      for (let i = 0; i < prediction.length; i++) {
+        const txt = prediction[i].className + ": " + prediction[i].probability.toFixed(2);
+        if (labelContainer && labelContainer.childNodes[i]) {
+          labelContainer.childNodes[i].innerHTML = txt;
+        }
+      }
+    }
+
+    function stop() {
+      isRunning = false;
+      if (rafId) { window.cancelAnimationFrame(rafId); rafId = null; }
+
+      if (webcam) {
+        try { webcam.stop(); } catch {}
+        if (webcam.stream) {
+          try { webcam.stream.getTracks().forEach(t => t.stop()); } catch {}
+        }
+      }
+      document.getElementById("webcam-container").innerHTML = "";
+      document.getElementById("label-container").innerHTML = "";
+      setStatus('Stopped');
+    }
+  </script>
+</body>
+</html>
